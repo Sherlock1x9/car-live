@@ -1,0 +1,163 @@
+'use strict';
+/* Live view of the car: speed, coolant, engine speed and the map, and whoever watches with the distance between the two. It only shows; there is no way from this page to the laptop or the car,
+   and the place of whoever watches stays in this browser: it is sent nowhere.
+   The private link carries <database>/<key> after its #. A browser never sends that part to the server of the page. */
+const $=id=>document.getElementById(id);
+const WEAK_S=5,GONE_S=20,OLD_S=15,REOPEN_S=45,FORGET_S=900;
+const WARM_C=100,HOT_C=105;          // the dashboard's own two steps
+const LOOKS={dark:'https://tiles.openfreemap.org/styles/dark',light:'https://tiles.openfreemap.org/styles/liberty'};
+const keep={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+
+function readLink(){
+  let text='';try{text=decodeURIComponent(location.hash.slice(1))}catch{}
+  text=text||keep.get('link')||'';
+  const m=/^(localhost:\d+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:firebasedatabase\.app|firebaseio\.com))\/([A-Za-z0-9_-]{24,})$/.exec(text);
+  if(!m)return null;
+  keep.set('link',text);          // (an icon on the home screen may open the page without the part after the #)
+  return (m[1].startsWith('localhost')?'http://':'https://')+m[1]+'/live/'+m[2];
+}
+
+/* ---- the map ---- */
+let look=keep.get('look')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
+document.documentElement.classList.toggle('light',look==='light');
+maplibregl.setRTLTextPlugin('https://unpkg.com/@mapbox/mapbox-gl-rtl-text@0.3.0/dist/mapbox-gl-rtl-text.js',true).catch(()=>{});          // Hebrew and Arabic names the right way round
+const map=new maplibregl.Map({container:'map',style:LOOKS[look],center:[20,30],zoom:1.2,maxPitch:60,attributionControl:{compact:true}});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+map.addControl({
+  onAdd(){const box=document.createElement('div');box.className='maplibregl-ctrl maplibregl-ctrl-group';const b=document.createElement('button');b.type='button';b.className='look';b.title=b.ariaLabel='Dark or light';b.textContent='\u25D0';
+    b.onclick=()=>{look=look==='dark'?'light':'dark';keep.set('look',look);document.documentElement.classList.toggle('light',look==='light');map.setStyle(LOOKS[look])};box.append(b);this.box=box;return box},
+  onRemove(){this.box.remove()}},'top-right');
+let meButton=null;
+map.addControl({
+  onAdd(){const box=document.createElement('div');box.className='maplibregl-ctrl maplibregl-ctrl-group';const b=meButton=document.createElement('button');b.type='button';b.className='look';b.title=b.ariaLabel='Show me on the map';
+    b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 1.8v3.4M12 18.8v3.4M1.8 12h3.4M18.8 12h3.4"/></svg>';
+    b.onclick=()=>me?hideMe():showMe(true);box.append(b);this.box=box;return box},
+  onRemove(){this.box.remove()}},'top-right');
+map.addControl(new maplibregl.ScaleControl({maxWidth:110}),'bottom-left');
+setTimeout(()=>{const box=document.querySelector('.maplibregl-ctrl-attrib');if(box){box.classList.remove('maplibregl-compact-show');box.removeAttribute('open')}},6000);          // (the sources of the map: shown first, then behind their i)
+
+const car=document.createElement('div');car.className='car';
+car.innerHTML='<svg viewBox="0 0 46 46"><circle cx="23" cy="23" r="21" fill="#0b0e12" fill-opacity=".85" stroke="#22d3ee" stroke-width="2.5"/><path d="M23 9 L33 34 L23 28.5 L13 34 Z" fill="#22d3ee"/></svg>';
+const marker=new maplibregl.Marker({element:car,rotationAlignment:'map',pitchAlignment:'map'});
+let trail=[],shown=false,follow=true;
+
+function drawTrail(){const s=map.getSource('trail');if(s)s.setData({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:trail.length>1?trail:[]}})}
+/* the free dark map is nearly black: its roads and names in the dashboard's colours, bright enough for daylight */
+const PAINT=[[/^background$/,'#10151b'],[/^water$/,'#143645'],[/^waterway/,'#143645'],[/^(landcover_wood|landuse_park)/,'#15241e'],[/^landuse_residential/,'#131a21'],[/^building/,'#1b232c'],
+  [/^highway_(motorway|major)_casing/,'#0b0e12'],[/^highway_motorway_inner/,'#a9b8c8'],[/^highway_motorway_subtle/,'#7f90a2'],[/^highway_major_inner/,'#738396'],[/^highway_major_subtle/,'#5a6979'],[/^highway_minor/,'#3d4a58'],[/^(highway_path|road_pier)/,'#2c3743'],
+  [/^railway.*dashline/,'#10151b'],[/^railway/,'#33404d'],[/^aeroway-runway-casing/,'#33404d'],[/^aeroway-(runway|taxiway)$/,'#222c36'],[/^boundary/,'#4a5868']];
+const NAMES=[[/^water_name/,'#6cc3d9'],[/^highway_name/,'#c3cfdb'],[/^place_(other|suburb|village)/,'#aebccb'],[/^place_/,'#e8edf2']];
+function recolour(){
+  for(const {id,type} of map.getStyle().layers){
+    if(type==='symbol'){const hit=NAMES.find(([like])=>like.test(id));if(hit){map.setPaintProperty(id,'text-color',hit[1]);map.setPaintProperty(id,'text-halo-color','#0b0e12');map.setPaintProperty(id,'text-halo-width',1.5)}}
+    else{const hit=PAINT.find(([like])=>like.test(id));if(hit&&(type==='line'||type==='fill'||type==='background'))map.setPaintProperty(id,type+'-color',hit[1])}
+  }
+}
+map.on('style.load',()=>{          // (also after a change between dark and light: the new style brings none of our own lines)
+  if(look==='dark')recolour();
+  map.addSource('trail',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:[]}}});
+  const line=(id,width,color)=>map.addLayer({id,type:'line',source:'trail',layout:{'line-cap':'round','line-join':'round'},paint:{'line-width':width,'line-color':color}});
+  line('trail-edge',9,look==='dark'?'#083344':'#ffffff');line('trail-line',5,look==='dark'?'#22d3ee':'#0891b2');drawTrail();
+  map.addSource('between',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:[]}}});
+  map.addLayer({id:'between',type:'line',source:'between',paint:{'line-width':2.5,'line-color':'#3b82f6','line-dasharray':[2,2]}},'trail-edge');drawBetween();
+});
+function setFollow(on){follow=on;$('follow').hidden=on||!shown;if(on&&shown)map.easeTo({center:here(),zoom:map.getZoom()<12?14.5:map.getZoom(),duration:700})}
+map.on('dragstart',()=>setFollow(false));
+$('follow').onclick=()=>setFollow(true);
+
+/* ---- whoever watches: their own place, in this browser only ---- */
+let me=null,watch=null,both=false;
+const spot=document.createElement('div');spot.className='me';const mine=new maplibregl.Marker({element:spot});
+const metres=(a,b)=>{const r=Math.PI/180,x=Math.sin((b[1]-a[1])*r/2),y=Math.sin((b[0]-a[0])*r/2);return 12742000*Math.asin(Math.sqrt(x*x+Math.cos(a[1]*r)*Math.cos(b[1]*r)*y*y))};
+const inWords=m=>m<950?Math.max(10,Math.round(m/10)*10)+' m':m<9950?(m/1000).toFixed(1)+' km':Math.round(m/1000)+' km';
+function drawBetween(){const s=map.getSource('between');if(s)s.setData({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:me&&shown?[me,to]:[]}})}
+function apart(){const f=$('far');f.hidden=!(me&&shown);if(!f.hidden)f.textContent=inWords(metres(me,to))+' away';drawBetween()}
+function seeBoth(){if(!me||!shown)return;setFollow(false);const b=new maplibregl.LngLatBounds(me,me);b.extend(to);map.fitBounds(b,{padding:{top:120,bottom:110,left:60,right:80},maxZoom:16,duration:900})}
+function showMe(asked){
+  if(!navigator.geolocation)return tellMe('No location here');
+  if(watch!==null)navigator.geolocation.clearWatch(watch);both=asked;meButton.classList.add('on');
+  watch=navigator.geolocation.watchPosition(p=>{me=[p.coords.longitude,p.coords.latitude];mine.setLngLat(me).addTo(map);apart();if(both){both=false;seeBoth()}},
+    e=>{if(e.code===1||!me){hideMe();if(asked)tellMe(e.code===1?'Location not allowed':'Location not found')}},{enableHighAccuracy:true,maximumAge:10000,timeout:20000});
+  keep.set('me','1');
+}
+function hideMe(){if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null}me=null;mine.remove();meButton.classList.remove('on');keep.set('me','');apart()}
+let said='';function tellMe(text){said=text;paint();setTimeout(()=>{said='';paint()},3500)}
+$('far').onclick=seeBoth;
+if(keep.get('me')&&navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(p=>{if(p.state==='granted')showMe(false)}).catch(()=>{});          // (shown the last time, and still allowed)
+
+/* between two positions the car glides, so that the map does not jump once a second */
+let from=null,to=null,since=0,span=1000;
+const here=(t=performance.now())=>{const k=Math.min(1,(t-since)/span);return [from[0]+(to[0]-from[0])*k,from[1]+(to[1]-from[1])*k]};
+function moveTo(at,gap){
+  if(!shown){from=to=at;since=performance.now();marker.setLngLat(at).addTo(map);shown=true;map.jumpTo({center:at,zoom:15});$('follow').hidden=true;requestAnimationFrame(glide);apart();return}
+  from=here();to=at;since=performance.now();span=Math.min(2500,Math.max(400,gap));apart();
+}
+function glide(t){
+  if(!shown)return;
+  if(!document.hidden){const at=here(t);marker.setLngLat(at);if(follow&&!map.isZooming()&&!map.isRotating()&&!map.isEasing()&&t-since<=span+50)map.jumpTo({center:at})}
+  requestAnimationFrame(glide);
+}
+function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$('follow').hidden=true;apart()}
+
+/* ---- the values ---- */
+let now=null,at=0,ended=false,source=null,heard=0;
+const clock=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const put=(id,value)=>{$(id).querySelector('b').textContent=value};
+const isNumber=v=>typeof v==='number'&&isFinite(v);
+
+function take(data){
+  const t=performance.now(),first=now===null;heard=t;
+  if(!data){now=null;ended=false;paint();return}
+  const gap=t-at;now=data;ended=data.s==='off';
+  const age=Date.now()-data.t;at=first&&age>OLD_S*1000?t-age:t;          // (the first thing heard can be old; after that every message is new)
+  if(ended){takeOff();paint();return}
+  if(isNumber(data.la)&&isNumber(data.lo)){
+    const p=[data.lo,data.la];
+    if(isNumber(data.h))marker.setRotation(data.h);
+    const last=trail[trail.length-1];if(!last||Math.hypot((p[0]-last[0])*Math.cos(p[1]*Math.PI/180),p[1]-last[1])>1e-4){trail.push(p);drawTrail()}
+    moveTo(p,gap);
+    if(first||gap>20000)route();
+  }
+  paint();
+}
+function paint(){
+  const box=$('status'),word=box.lastElementChild,age=(performance.now()-at)/1000;let state,text;
+  if(!link){state='gone';text='This page needs its private link'}
+  else if(!now){state='';text=heard?'Waiting for the car':'Connecting'}
+  else if(ended){state='';text='Not driving since '+clock(now.t)}
+  else if(age<WEAK_S){state='live';text='Live'}
+  else if(age<GONE_S){state='weak';text='Weak signal, '+Math.round(age)+' s'}
+  else{state='gone';text='No signal since '+clock(Date.now()-age*1000)}
+  if(said){state='weak';text=said}
+  box.className=state;word.textContent=text;
+  if(shown&&age>FORGET_S)takeOff();          // (long without a signal: the last place is no news any more)
+  const values=now&&!ended&&age<GONE_S,old=values&&age>=WEAK_S;
+  put('speed',values&&isNumber(now.v)?Math.round(now.v):'–');put('temp',values&&isNumber(now.c)?Math.round(now.c):'–');put('rpm',values&&isNumber(now.r)?Math.round(now.r/10)*10:'–');
+  for(const id of ['speed','temp','rpm'])$(id).classList.toggle('old',!!old);
+  $('temp').classList.toggle('hot',!!values&&now.c>=HOT_C);$('temp').classList.toggle('warm',!!values&&now.c>=WARM_C&&now.c<HOT_C);
+  marker.setOpacity(!values||old?'0.45':'1');
+}
+setInterval(paint,500);
+
+/* the way driven before this page was opened (Google's polyline format, 5 decimals) */
+function unpack(text){const out=[];let i=0,la=0,lo=0;const next=()=>{let shift=0,sum=0,b;do{b=text.charCodeAt(i++)-63;sum|=(b&31)<<shift;shift+=5}while(b>=32);return sum&1?~(sum>>1):sum>>1};while(i<text.length){la+=next();lo+=next();out.push([lo/1e5,la/1e5])}return out}
+async function route(){try{const text=await(await fetch(link+'/trail.json')).json();if(typeof text==='string'&&text&&!ended){const old=unpack(text);trail=old.concat(trail.filter(p=>!old.length||trail.indexOf(p)>=trail.length-1));drawTrail()}}catch{}}
+
+function listen(){
+  if(source)source.close();
+  source=new EventSource(link+'/now.json');heard=heard||0;let opened=performance.now();
+  for(const kind of ['put','patch'])source.addEventListener(kind,e=>{const m=JSON.parse(e.data);if(!m)return;if(m.path==='/')take(kind==='put'?m.data:{...now,...m.data});else take({...now,[m.path.slice(1)]:m.data})});
+  source.addEventListener('keep-alive',()=>{heard=performance.now()});
+  source.addEventListener('cancel',()=>{now=null;paint()});
+  listen.opened=opened;
+}
+setInterval(()=>{          // a phone that slept or changed its network: open the line again
+  if(!link||document.hidden)return;
+  const t=performance.now();if(source.readyState===2||(t-Math.max(heard,listen.opened)>REOPEN_S*1000))listen();
+},4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&link&&performance.now()-heard>8000)listen();wake()});
+let lock=null;async function wake(){try{if(!document.hidden&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>{lock=null})}}catch{}}          // the screen stays on while the page is open
+
+const link=readLink();
+if(link){listen();wake()}
+paint();
