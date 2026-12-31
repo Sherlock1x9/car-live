@@ -62,8 +62,22 @@ map.on('style.load',()=>{          // (also after a change between dark and ligh
   map.addLayer({id:'between',type:'line',source:'between',paint:{'line-width':2.5,'line-color':'#3b82f6','line-dasharray':[2,2]}},'trail-edge');drawBetween();
 });
 function setFollow(on){follow=on;$('follow').hidden=on||!shown;if(on&&shown)map.easeTo({center:here(),zoom:map.getZoom()<12?14.5:map.getZoom(),duration:700})}
-map.on('dragstart',()=>setFollow(false));
+map.on('dragstart',()=>{if(follow)loose=performance.now();setFollow(false)});
 $('follow').onclick=()=>setFollow(true);
+
+/* ---- fingers come first ----
+   map.jumpTo ends every touch that is under way: while the page followed the car with it, 60 times a second, a pinch never got through. So the page leaves the map alone as long as a finger is
+   on it, and for a moment after (the second tap of a double tap). One finger moves the map away from the car; two fingers zoom around the car for as long as it is followed. */
+const down=new Set(),area=map.getCanvasContainer();let touched=-1e9,loose=-1e9,pinching=false;
+const held=t=>t-touched<(down.size?10000:550);          // (a finger that was never reported as lifted counts for 10 s, not for ever)
+function pinch(on){
+  if(on===pinching)return;
+  pinching=on;if(on){follow=true;$('follow').hidden=true;map.dragPan.disable();map.touchZoomRotate.enable({around:'center'})}else{map.dragPan.enable();map.touchZoomRotate.enable();touched=-1e9}          // (after a pinch no second tap comes: back to the car at once)
+}
+function lift(e){if(down.delete(e.pointerId)){touched=performance.now();if(!down.size)pinch(false)}}
+area.addEventListener('pointerdown',e=>{touched=performance.now();down.add(e.pointerId);if(down.size===2&&(follow||touched-loose<300))pinch(true)},true);          // (a first finger that slipped a little is still a pinch)
+area.addEventListener('pointermove',e=>{if(down.has(e.pointerId))touched=performance.now()},true);
+addEventListener('pointerup',lift,true);addEventListener('pointercancel',lift,true);
 
 /* ---- whoever watches: their own place, in this browser only ---- */
 let me=null,watch=null,both=false;
@@ -89,13 +103,21 @@ if(keep.get('me')&&navigator.permissions)navigator.permissions.query({name:'geol
 let from=null,to=null,since=0,span=1000;
 const here=(t=performance.now())=>{const k=Math.min(1,(t-since)/span);return [from[0]+(to[0]-from[0])*k,from[1]+(to[1]-from[1])*k]};
 function moveTo(at,gap){
-  if(!shown){from=to=at;since=performance.now();marker.setLngLat(at).addTo(map);shown=true;map.jumpTo({center:at,zoom:15});$('follow').hidden=true;requestAnimationFrame(glide);apart();return}
+  if(!shown){from=to=at;since=performance.now();marker.setLngLat(at).addTo(map);shown=follow=true;map.jumpTo({center:at,zoom:15});$('follow').hidden=true;requestAnimationFrame(glide);apart();return}
   from=here();to=at;since=performance.now();span=Math.min(2500,Math.max(400,gap));apart();
 }
+let off=null,drawn=0;          // (how far the middle of the map still is from the car after somebody moved it: it glides back)
 function glide(t){
   if(!shown)return;
-  if(!document.hidden){const at=here(t);marker.setLngLat(at);if(follow&&!map.isZooming()&&!map.isRotating()&&!map.isEasing()&&t-since<=span+50)map.jumpTo({center:at})}
-  requestAnimationFrame(glide);
+  if(!document.hidden){
+    const p=here(t);marker.setLngLat(p);
+    if(!follow||held(t)||map.isZooming()||map.isRotating()||map.isEasing())off=null;
+    else{
+      const c=map.getCenter(),k=Math.exp((drawn-t)/130);off=off||[c.lng-p[0],c.lat-p[1]];off=[off[0]*k,off[1]*k];
+      const x=p[0]+off[0],y=p[1]+off[1];if(Math.abs(x-c.lng)+Math.abs(y-c.lat)>2e-7)map.jumpTo({center:[x,y]});          // (a car that stands still costs the phone nothing)
+    }
+  }
+  drawn=t;requestAnimationFrame(glide);
 }
 function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$('follow').hidden=true;apart()}
 

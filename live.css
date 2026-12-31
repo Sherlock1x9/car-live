@@ -2,7 +2,7 @@
 :root{--bg:#0b0e12;--tile:#151a21;--fg:#e8edf2;--dim:#7d8896;--edge:#212a34;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--accent:#22d3ee;--on-accent:#06141c}
 :root.light{--bg:#d9dee4;--tile:#eceff3;--fg:#11161c;--dim:#56616d;--edge:#c6cdd5;--ok:#0f8f63;--warn:#b7791f;--bad:#d14343;--accent:#0e8fb0;--on-accent:#fff}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:Bahnschrift,"DIN Alternate","Roboto Condensed",system-ui,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:Bahnschrift,"DIN Alternate","Roboto Condensed",system-ui,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body{display:grid;grid-template-rows:auto 1fr;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 #values{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px}
 .tile{background:var(--tile);border:1px solid var(--edge);border-radius:14px;padding:8px 4px 10px;text-align:center;line-height:1;min-width:0}
@@ -16,7 +16,7 @@ body{display:grid;grid-template-rows:auto 1fr;height:100dvh;padding:env(safe-are
 @keyframes hot{50%{background:#7f1d1d}}
 main{position:relative;min-height:0}
 #map{position:absolute;inset:0}
-#status{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:999px;background:var(--tile);border:1px solid var(--edge);font-size:15px;max-width:calc(100% - 80px)}
+#status{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:999px;background:var(--tile);border:1px solid var(--edge);font-size:15px;max-width:calc(100% - 80px);pointer-events:none}
 #status i{flex:none;width:10px;height:10px;border-radius:50%;background:var(--dim)}
 #status.live i{background:var(--ok)}
 #status.weak i{background:var(--warn)}
