@@ -159,7 +159,8 @@ function paint(){
   else if(age<WEAK_S){state='live';text='Live'}
   else if(age<GONE_S){state='weak';text='Weak signal, '+Math.round(age)+' s'}
   else{state='gone';text='No signal since '+clock(Date.now()-age*1000)}
-  if(said){state='weak';text=said}
+  const car=now&&!ended&&typeof now.n==='string'?now.n.slice(0,16):'';          // (one page for more than one car)
+  if(said){state='weak';text=said}else if(car)text=car+' \u00b7 '+text;
   box.className=state;word.textContent=text;
   if(shown&&age>FORGET_S)takeOff();          // (long without a signal: the last place is no news any more)
   const values=now&&!ended&&age<GONE_S,old=values&&age>=WEAK_S;
