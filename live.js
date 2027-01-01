@@ -1,10 +1,9 @@
 'use strict';
-/* Live view of the car: speed, coolant, engine speed and the map, and whoever watches with the distance between the two. It only shows; there is no way from this page to the laptop or the car,
-   and the place of whoever watches stays in this browser: it is sent nowhere.
+/* Live view of the car: speed, drive time, kilometres driven and the map, and whoever watches with the distance between the two. It only shows; there is no way from this page to the laptop or the car,
+   and the place of whoever watches stays in this browser: it is sent nowhere. The way by road between the two is worked out here too (roads.js).
    The private link carries <database>/<key> after its #. A browser never sends that part to the server of the page. */
 const $=id=>document.getElementById(id);
 const WEAK_S=5,GONE_S=20,OLD_S=15,REOPEN_S=45,FORGET_S=900;
-const WARM_C=100,HOT_C=105;          // the dashboard's own two steps
 const LOOKS={dark:'https://tiles.openfreemap.org/styles/dark',light:'https://tiles.openfreemap.org/styles/liberty'};
 const keep={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 
@@ -55,11 +54,13 @@ function recolour(){
 }
 map.on('style.load',()=>{          // (also after a change between dark and light: the new style brings none of our own lines)
   if(look==='dark')recolour();
+  for(const {id} of map.getStyle().layers)if(/country/.test(id))map.setLayoutProperty(id,'visibility','none');          // (a drive needs no names of countries)
   map.addSource('trail',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:[]}}});
   const line=(id,width,color)=>map.addLayer({id,type:'line',source:'trail',layout:{'line-cap':'round','line-join':'round'},paint:{'line-width':width,'line-color':color}});
   line('trail-edge',9,look==='dark'?'#083344':'#ffffff');line('trail-line',5,look==='dark'?'#22d3ee':'#0891b2');drawTrail();
-  map.addSource('between',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:[]}}});
-  map.addLayer({id:'between',type:'line',source:'between',paint:{'line-width':2.5,'line-color':'#3b82f6','line-dasharray':[2,2]}},'trail-edge');drawBetween();
+  map.addSource('between',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:[]}}});          // (by road a line of its own on the road, else a dashed straight one)
+  const between=(id,road,paint)=>map.addLayer({id,type:'line',source:'between',filter:['==',['get','road'],road],layout:{'line-cap':road?'round':'butt','line-join':'round'},paint},'trail-edge');
+  between('way-edge',true,{'line-width':8,'line-color':look==='dark'?'#0b1f45':'#ffffff'});between('way-line',true,{'line-width':4.5,'line-color':'#3b82f6'});between('between',false,{'line-width':2.5,'line-color':'#3b82f6','line-dasharray':[2,2]});drawBetween();
 });
 function setFollow(on){follow=on;$('follow').hidden=on||!shown;if(on&&shown)map.easeTo({center:here(),zoom:map.getZoom()<12?14.5:map.getZoom(),duration:700})}
 map.on('dragstart',()=>{if(follow)loose=performance.now();setFollow(false)});
@@ -84,17 +85,25 @@ let me=null,watch=null,both=false;
 const spot=document.createElement('div');spot.className='me';const mine=new maplibregl.Marker({element:spot});
 const metres=(a,b)=>{const r=Math.PI/180,x=Math.sin((b[1]-a[1])*r/2),y=Math.sin((b[0]-a[0])*r/2);return 12742000*Math.asin(Math.sqrt(x*x+Math.cos(a[1]*r)*Math.cos(b[1]*r)*y*y))};
 const inWords=m=>m<950?Math.max(10,Math.round(m/10)*10)+' m':m<9950?(m/1000).toFixed(1)+' km':Math.round(m/1000)+' km';
-function drawBetween(){const s=map.getSource('between');if(s)s.setData({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:me&&shown?[me,to]:[]}})}
-function apart(){const f=$('far');f.hidden=!(me&&shown);if(!f.hidden)f.textContent=inWords(metres(me,to))+' away';drawBetween()}
-function seeBoth(){if(!me||!shown)return;setFollow(false);const b=new maplibregl.LngLatBounds(me,me);b.extend(to);map.fitBounds(b,{padding:{top:120,bottom:110,left:60,right:80},maxZoom:16,duration:900})}
+/* by road: the quickest way from where the car is now, in the direction it drives; without one (no roads there, the file not here yet) and close by: the straight line */
+const CLOSE_M=300;let roads=null,way=null;
+const byRoad=()=>way&&metres(me,to)>CLOSE_M;
+function findWay(){
+  if(!me||!shown){way=null;if(roads)roads.postMessage({me,car:null});return}
+  if(roads===null)try{roads=new Worker('roads.js?1');roads.onmessage=e=>{way=me&&shown&&e.data.metres!==null?e.data:null;apart()};roads.onerror=()=>{way=null;apart()}}catch{roads=false}
+  if(roads)roads.postMessage({me,car:[to[0],to[1],now&&isNumber(now.h)?now.h:null,now&&isNumber(now.v)?now.v:0]});
+}
+function drawBetween(){const s=map.getSource('between'),road=!!(me&&shown&&byRoad());if(s)s.setData({type:'Feature',properties:{road},geometry:{type:'LineString',coordinates:road?way.line:me&&shown?[me,to]:[]}})}
+function apart(){const f=$('far');f.hidden=!(me&&shown);if(!f.hidden)f.textContent=byRoad()?inWords(way.metres)+' by road':inWords(metres(me,to))+' away';drawBetween()}
+function seeBoth(){if(!me||!shown)return;setFollow(false);const b=new maplibregl.LngLatBounds(me,me);b.extend(to);if(byRoad())for(const p of way.line)b.extend(p);map.fitBounds(b,{padding:{top:120,bottom:110,left:60,right:80},maxZoom:16,duration:900})}
 function showMe(asked){
   if(!navigator.geolocation)return tellMe('No location here');
   if(watch!==null)navigator.geolocation.clearWatch(watch);both=asked;meButton.classList.add('on');
-  watch=navigator.geolocation.watchPosition(p=>{me=[p.coords.longitude,p.coords.latitude];mine.setLngLat(me).addTo(map);apart();if(both){both=false;seeBoth()}},
+  watch=navigator.geolocation.watchPosition(p=>{me=[p.coords.longitude,p.coords.latitude];mine.setLngLat(me).addTo(map);findWay();apart();if(both){both=false;seeBoth()}},
     e=>{if(e.code===1||!me){hideMe();if(asked)tellMe(e.code===1?'Location not allowed':'Location not found')}},{enableHighAccuracy:true,maximumAge:10000,timeout:20000});
   keep.set('me','1');
 }
-function hideMe(){if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null}me=null;mine.remove();meButton.classList.remove('on');keep.set('me','');apart()}
+function hideMe(){if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null}me=null;mine.remove();meButton.classList.remove('on');keep.set('me','');findWay();apart()}
 let said='';function tellMe(text){said=text;paint();setTimeout(()=>{said='';paint()},3500)}
 $('far').onclick=seeBoth;
 if(keep.get('me')&&navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(p=>{if(p.state==='granted')showMe(false)}).catch(()=>{});          // (shown the last time, and still allowed)
@@ -103,8 +112,8 @@ if(keep.get('me')&&navigator.permissions)navigator.permissions.query({name:'geol
 let from=null,to=null,since=0,span=1000;
 const here=(t=performance.now())=>{const k=Math.min(1,(t-since)/span);return [from[0]+(to[0]-from[0])*k,from[1]+(to[1]-from[1])*k]};
 function moveTo(at,gap){
-  if(!shown){from=to=at;since=performance.now();marker.setLngLat(at).addTo(map);shown=follow=true;map.jumpTo({center:at,zoom:15});$('follow').hidden=true;requestAnimationFrame(glide);apart();return}
-  from=here();to=at;since=performance.now();span=Math.min(2500,Math.max(400,gap));apart();
+  if(!shown){from=to=at;since=performance.now();marker.setLngLat(at).addTo(map);shown=follow=true;map.jumpTo({center:at,zoom:15});$('follow').hidden=true;requestAnimationFrame(glide);findWay();apart();return}
+  from=here();to=at;since=performance.now();span=Math.min(2500,Math.max(400,gap));findWay();if(!way)apart();
 }
 let off=null,drawn=0;          // (how far the middle of the map still is from the car after somebody moved it: it glides back)
 function glide(t){
@@ -119,7 +128,7 @@ function glide(t){
   }
   drawn=t;requestAnimationFrame(glide);
 }
-function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$('follow').hidden=true;apart()}
+function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$('follow').hidden=true;findWay();apart()}
 
 /* ---- the values ---- */
 let now=null,at=0,ended=false,source=null,heard=0;
@@ -154,9 +163,10 @@ function paint(){
   box.className=state;word.textContent=text;
   if(shown&&age>FORGET_S)takeOff();          // (long without a signal: the last place is no news any more)
   const values=now&&!ended&&age<GONE_S,old=values&&age>=WEAK_S;
-  put('speed',values&&isNumber(now.v)?Math.round(now.v):'–');put('temp',values&&isNumber(now.c)?Math.round(now.c):'–');put('rpm',values&&isNumber(now.r)?Math.round(now.r/10)*10:'–');
-  for(const id of ['speed','temp','rpm'])$(id).classList.toggle('old',!!old);
-  $('temp').classList.toggle('hot',!!values&&now.c>=HOT_C);$('temp').classList.toggle('warm',!!values&&now.c>=WARM_C&&now.c<HOT_C);
+  const minutes=values&&isNumber(now.d)?Math.floor(now.d):null,hours=minutes>=60;
+  put('speed',values&&isNumber(now.v)?Math.round(now.v):'–');put('driven',values&&isNumber(now.k)?now.k<100?now.k.toFixed(1):Math.round(now.k):'–');
+  put('time',minutes===null?'–':hours?Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0'):minutes);$('time').querySelector('.unit').textContent=hours?'h:min':'min';
+  for(const id of ['speed','time','driven'])$(id).classList.toggle('old',!!old);
   marker.setOpacity(!values||old?'0.45':'1');
 }
 setInterval(paint,500);

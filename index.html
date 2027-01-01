@@ -10,17 +10,17 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Live view">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://unpkg.com blob:; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src https://*.firebasedatabase.app https://*.firebaseio.com https://tiles.openfreemap.org https://unpkg.com http://localhost:*; worker-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://unpkg.com blob:; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://*.firebasedatabase.app https://*.firebaseio.com https://tiles.openfreemap.org https://unpkg.com http://localhost:*; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
-<link rel="stylesheet" href="live.css?2">
+<link rel="stylesheet" href="live.css?3">
 </head>
 <body>
 <section id="values" aria-live="off">
   <div class="tile" id="speed"><span class="name">Speed</span><b>–</b><span class="unit">km/h</span></div>
-  <div class="tile" id="temp"><span class="name">Coolant</span><b>–</b><span class="unit">°C</span></div>
-  <div class="tile" id="rpm"><span class="name">Engine</span><b>–</b><span class="unit">rpm</span></div>
+  <div class="tile" id="time"><span class="name">Drive time</span><b>–</b><span class="unit">min</span></div>
+  <div class="tile" id="driven"><span class="name">Driven</span><b>–</b><span class="unit">km</span></div>
 </section>
 <main>
   <div id="map"></div>
@@ -29,6 +29,6 @@
   <button id="follow" type="button" hidden>Follow the car</button>
 </main>
 <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
-<script src="live.js?2"></script>
+<script src="live.js?3"></script>
 </body>
 </html>

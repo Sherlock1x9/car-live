@@ -10,10 +10,6 @@ body{display:grid;grid-template-rows:auto 1fr;height:100dvh;padding:env(safe-are
 .tile b{display:block;margin:6px 0 4px;font-size:clamp(34px,12.5vw,58px);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .unit{font-size:13px;color:var(--dim)}
 .old b{color:var(--dim)}
-#temp.warm b{color:var(--warn)}
-#temp.hot{background:var(--bad);border-color:var(--bad);animation:hot 1s steps(1) infinite}
-#temp.hot *{color:#fff}
-@keyframes hot{50%{background:#7f1d1d}}
 main{position:relative;min-height:0}
 #map{position:absolute;inset:0}
 #status{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:8px;padding:8px 13px;border-radius:999px;background:var(--tile);border:1px solid var(--edge);font-size:15px;max-width:calc(100% - 80px);pointer-events:none}
@@ -44,4 +40,3 @@ button{font:inherit;color:inherit}
   .tile b{font-size:clamp(38px,min(9vw,17vh),96px)}
   .name,.unit{font-size:clamp(12px,2.6vh,18px)}
 }
-@media (prefers-reduced-motion:reduce){#temp.hot{animation:none}}
