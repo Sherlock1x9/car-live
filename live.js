@@ -141,7 +141,7 @@ function take(data){
   if(!data){now=null;ended=false;paint();return}
   const gap=t-at;now=data;ended=data.s==='off';
   const age=Date.now()-data.t;at=first&&age>OLD_S*1000?t-age:t;          // (the first thing heard can be old; after that every message is new)
-  if(ended){takeOff();paint();return}
+  if(ended||first&&age>FORGET_S*1000){takeOff();paint();return}          // (over, or long without a signal: the last place is no news any more, also for somebody who opens the page now)
   if(isNumber(data.la)&&isNumber(data.lo)){
     const p=[data.lo,data.la];
     if(isNumber(data.h))marker.setRotation(data.h);
@@ -174,7 +174,7 @@ setInterval(paint,500);
 
 /* the way driven before this page was opened (Google's polyline format, 5 decimals) */
 function unpack(text){const out=[];let i=0,la=0,lo=0;const next=()=>{let shift=0,sum=0,b;do{b=text.charCodeAt(i++)-63;sum|=(b&31)<<shift;shift+=5}while(b>=32);return sum&1?~(sum>>1):sum>>1};while(i<text.length){la+=next();lo+=next();out.push([lo/1e5,la/1e5])}return out}
-async function route(){try{const text=await(await fetch(link+'/trail.json')).json();if(typeof text==='string'&&text&&!ended){const old=unpack(text);trail=old.concat(trail.filter(p=>!old.length||trail.indexOf(p)>=trail.length-1));drawTrail()}}catch{}}
+async function route(){try{const text=await(await fetch(link+'/trail.json')).json();if(typeof text==='string'&&text&&!ended&&shown){const old=unpack(text);trail=old.concat(trail.filter(p=>!old.length||trail.indexOf(p)>=trail.length-1));drawTrail()}}catch{}}
 
 function listen(){
   if(source)source.close();
