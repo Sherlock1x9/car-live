@@ -1,6 +1,7 @@
 'use strict';
 /* Live view of the car: speed, drive time, kilometres driven and the map, and whoever watches with the distance between the two. It only shows; there is no way from this page to the laptop or the car,
-   and the place of whoever watches stays in this browser: it is sent nowhere. The way by road between the two is worked out here too (roads.js).
+   and the place of whoever watches stays in this browser: it is sent nowhere. The way by road between the two is worked out here too (roads.js). After a drive, or without a signal, the last place stays.
+   The one thing this page writes: when the bell is tapped, the address for notices that this phone's browser gives out (sw.js shows them). Only the laptop can read it.
    The private link carries <database>/<key> after its #. A browser never sends that part to the server of the page. */
 const $=id=>document.getElementById(id);
 const WEAK_S=5,GONE_S=20,OLD_S=15,REOPEN_S=45,FORGET_S=900;
@@ -31,6 +32,12 @@ map.addControl({
   onAdd(){const box=document.createElement('div');box.className='maplibregl-ctrl maplibregl-ctrl-group';const b=meButton=document.createElement('button');b.type='button';b.className='look';b.title=b.ariaLabel='Show me on the map';
     b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 1.8v3.4M12 18.8v3.4M1.8 12h3.4M18.8 12h3.4"/></svg>';
     b.onclick=()=>me?hideMe():showMe(true);box.append(b);this.box=box;return box},
+  onRemove(){this.box.remove()}},'top-right');
+let bell=null;
+map.addControl({
+  onAdd(){const box=document.createElement('div');box.className='maplibregl-ctrl maplibregl-ctrl-group';const b=bell=document.createElement('button');b.type='button';b.className='look';b.title=b.ariaLabel='Notice when a drive starts and ends';
+    b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16.5V10.5a6 6 0 0 1 12 0v6l1.6 2H4.4Z"/><path d="M10 21.2h4"/></svg>';
+    b.onclick=()=>ring();box.append(b);this.box=box;return box},
   onRemove(){this.box.remove()}},'top-right');
 map.addControl(new maplibregl.ScaleControl({maxWidth:110}),'bottom-left');
 setTimeout(()=>{const box=document.querySelector('.maplibregl-ctrl-attrib');if(box){box.classList.remove('maplibregl-compact-show');box.removeAttribute('open')}},6000);          // (the sources of the map: shown first, then behind their i)
@@ -132,22 +139,23 @@ function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$(
 
 /* ---- the values ---- */
 let now=null,at=0,ended=false,source=null,heard=0;
-const clock=t=>new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const clock=t=>{const d=new Date(t),days=(new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5,at=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  return days<1?at:days<7?d.toLocaleDateString('en-GB',{weekday:'short'})+' '+at:d.toLocaleDateString('en-GB',{day:'numeric',month:'short'})};
+const isOld=()=>ended||performance.now()-at>FORGET_S*1000;          // (over, or long without a signal: the last place stays, the way goes)
 const put=(id,value)=>{$(id).querySelector('b').textContent=value};
 const isNumber=v=>typeof v==='number'&&isFinite(v);
 
 function take(data){
   const t=performance.now(),first=now===null;heard=t;
-  if(!data){now=null;ended=false;paint();return}
+  if(!data){now=null;ended=false;takeOff();paint();return}
   const gap=t-at;now=data;ended=data.s==='off';
   const age=Date.now()-data.t;at=first&&age>OLD_S*1000?t-age:t;          // (the first thing heard can be old; after that every message is new)
-  if(ended||first&&age>FORGET_S*1000){takeOff();paint();return}          // (over, or long without a signal: the last place is no news any more, also for somebody who opens the page now)
   if(isNumber(data.la)&&isNumber(data.lo)){
-    const p=[data.lo,data.la];
+    const p=[data.lo,data.la],old=isOld();
     if(isNumber(data.h))marker.setRotation(data.h);
-    const last=trail[trail.length-1];if(!last||Math.hypot((p[0]-last[0])*Math.cos(p[1]*Math.PI/180),p[1]-last[1])>1e-4){trail.push(p);drawTrail()}
+    const last=trail[trail.length-1];if(!old&&(!last||Math.hypot((p[0]-last[0])*Math.cos(p[1]*Math.PI/180),p[1]-last[1])>1e-4)){trail.push(p);drawTrail()}
     moveTo(p,gap);
-    if(first||gap>20000)route();
+    if(!old&&(first||gap>20000))route();
   }
   paint();
 }
@@ -155,14 +163,14 @@ function paint(){
   const box=$('status'),word=box.lastElementChild,age=(performance.now()-at)/1000;let state,text;
   if(!link){state='gone';text='This page needs its private link'}
   else if(!now){state='';text=heard?'Waiting for the car':'Connecting'}
-  else if(ended){state='';text='Not driving since '+clock(now.t)}
+  else if(ended){state='';text=isNumber(now.p)&&now.t-now.p>120000?'Last seen '+clock(now.p):'Not driving since '+clock(now.t)}          // (no position at the end of the drive: the map shows an earlier place)
   else if(age<WEAK_S){state='live';text='Live'}
   else if(age<GONE_S){state='weak';text='Weak signal, '+Math.round(age)+' s'}
   else{state='gone';text='No signal since '+clock(Date.now()-age*1000)}
-  const car=now&&!ended&&typeof now.n==='string'?now.n.slice(0,16):'';          // (one page for more than one car)
+  const car=now&&typeof now.n==='string'?now.n.slice(0,16):'';          // (one page for more than one car)
   if(said){state='weak';text=said}else if(car)text=car+' \u00b7 '+text;
   box.className=state;word.textContent=text;
-  if(shown&&age>FORGET_S)takeOff();          // (long without a signal: the last place is no news any more)
+  if(trail.length&&isOld()){trail=[];drawTrail()}
   const values=now&&!ended&&age<GONE_S,old=values&&age>=WEAK_S;
   const minutes=values&&isNumber(now.d)?Math.floor(now.d):null,hours=minutes>=60;
   put('speed',values&&isNumber(now.v)?Math.round(now.v):'–');put('driven',values&&isNumber(now.k)?now.k<100?now.k.toFixed(1):Math.round(now.k):'–');
@@ -174,7 +182,7 @@ setInterval(paint,500);
 
 /* the way driven before this page was opened (Google's polyline format, 5 decimals) */
 function unpack(text){const out=[];let i=0,la=0,lo=0;const next=()=>{let shift=0,sum=0,b;do{b=text.charCodeAt(i++)-63;sum|=(b&31)<<shift;shift+=5}while(b>=32);return sum&1?~(sum>>1):sum>>1};while(i<text.length){la+=next();lo+=next();out.push([lo/1e5,la/1e5])}return out}
-async function route(){try{const text=await(await fetch(link+'/trail.json')).json();if(typeof text==='string'&&text&&!ended&&shown){const old=unpack(text);trail=old.concat(trail.filter(p=>!old.length||trail.indexOf(p)>=trail.length-1));drawTrail()}}catch{}}
+async function route(){try{const text=await(await fetch(link+'/trail.json')).json();if(typeof text==='string'&&text&&!isOld()){const old=unpack(text);trail=old.concat(trail.filter(p=>!old.length||trail.indexOf(p)>=trail.length-1));drawTrail()}}catch{}}
 
 function listen(){
   if(source)source.close();
@@ -189,8 +197,37 @@ setInterval(()=>{          // a phone that slept or changed its network: open th
   const t=performance.now();if(source.readyState===2||(t-Math.max(heard,listen.opened)>REOPEN_S*1000))listen();
 },4000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&link&&performance.now()-heard>8000)listen();wake()});
+/* ---- the bell: a notice on this phone when a drive starts and when it is over ---- */
+const letters=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const phone=async sub=>link+'/push/'+letters(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint)))+'.json';
+const canRing=()=>!!link&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+async function register(){
+  await navigator.serviceWorker.register('sw.js');const worker=await navigator.serviceWorker.ready,answer=await fetch(link+'/key.json'),key=answer.ok?await answer.json():null;
+  if(typeof key!=='string')throw new Error('Notices are not ready yet');
+  let sub=await worker.pushManager.getSubscription();
+  if(sub&&letters(sub.options.applicationServerKey)!==key){await sub.unsubscribe();sub=null}          // (the laptop has another key now)
+  if(!sub)sub=await worker.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)});
+  const k=sub.toJSON().keys,written=await fetch(await phone(sub),{method:'PUT',body:JSON.stringify({e:sub.endpoint,p:k.p256dh,a:k.auth})});
+  if(!written.ok)throw new Error('Notices are not ready yet');
+  keep.set('bell','1');bell.classList.add('on');return worker;
+}
+async function silence(){
+  keep.set('bell','');bell.classList.remove('on');const worker=await navigator.serviceWorker.getRegistration(),sub=worker&&await worker.pushManager.getSubscription();
+  if(sub){await fetch(await phone(sub),{method:'DELETE'}).catch(()=>{});await sub.unsubscribe()}
+}
+async function ring(){
+  if(!link)return;
+  const apple=/iPhone|iPad/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
+  if(!canRing())return tellMe(apple&&!navigator.standalone?'First: Share, Add to Home Screen':'No notices in this browser');
+  if(bell.classList.contains('on')){await silence();return tellMe('Notices are off')}
+  if(await Notification.requestPermission()!=='granted')return tellMe('Notices are blocked here');
+  try{const worker=await register();tellMe('Notices are on');worker.showNotification('Live view',{body:'You get a notice when a drive starts and when it ends',icon:'icon.png',tag:'drive'})}
+  catch(e){tellMe(/^Notices/.test(e.message)?e.message:'Not possible now')}
+}
+
 let lock=null;async function wake(){try{if(!document.hidden&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>{lock=null})}}catch{}}          // the screen stays on while the page is open
 
 const link=readLink();
-if(link){listen();wake()}
+if(link){listen();wake();if(keep.get('bell')&&canRing()&&Notification.permission==='granted')register().catch(()=>{})}          // (a phone with the bell on asks again every time: the link or the laptop's key can be new)
 paint();
