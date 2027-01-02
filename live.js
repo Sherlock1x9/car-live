@@ -138,18 +138,18 @@ function glide(t){
 function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$('follow').hidden=true;findWay();apart()}
 
 /* ---- the values ---- */
-let now=null,at=0,ended=false,source=null,heard=0;
-const clock=t=>{const d=new Date(t),days=(new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5,at=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+let now=null,at=0,ended=false,source=null,heard=0,opening=true;          // (opening: the line was opened a moment ago, so what comes next is what lay there, old or new)
+const clock=t=>{const d=new Date(t),days=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5),at=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   return days<1?at:days<7?d.toLocaleDateString('en-GB',{weekday:'short'})+' '+at:d.toLocaleDateString('en-GB',{day:'numeric',month:'short'})};
 const isOld=()=>ended||performance.now()-at>FORGET_S*1000;          // (over, or long without a signal: the last place stays, the way goes)
 const put=(id,value)=>{$(id).querySelector('b').textContent=value};
 const isNumber=v=>typeof v==='number'&&isFinite(v);
 
 function take(data){
-  const t=performance.now(),first=now===null;heard=t;
+  const t=performance.now(),first=now===null,lay=opening;heard=t;opening=false;
   if(!data){now=null;ended=false;takeOff();paint();return}
   const gap=t-at;now=data;ended=data.s==='off';
-  const age=Date.now()-data.t;at=first&&age>OLD_S*1000?t-age:t;          // (the first thing heard can be old; after that every message is new)
+  const age=Date.now()-data.t;at=lay&&age>OLD_S*1000?t-age:t;          // (what lay there can be old; after that every message is new)
   if(isNumber(data.la)&&isNumber(data.lo)){
     const p=[data.lo,data.la],old=isOld();
     if(isNumber(data.h))marker.setRotation(data.h);
@@ -186,7 +186,8 @@ async function route(){try{const text=await(await fetch(link+'/trail.json')).jso
 
 function listen(){
   if(source)source.close();
-  source=new EventSource(link+'/now.json');heard=heard||0;let opened=performance.now();
+  source=new EventSource(link+'/now.json');opening=true;heard=heard||0;let opened=performance.now();
+  source.onopen=()=>{opening=true};          // (also when the browser opens the line again by itself)
   for(const kind of ['put','patch'])source.addEventListener(kind,e=>{const m=JSON.parse(e.data);if(!m)return;if(m.path==='/')take(kind==='put'?m.data:{...now,...m.data});else take({...now,[m.path.slice(1)]:m.data})});
   source.addEventListener('keep-alive',()=>{heard=performance.now()});
   source.addEventListener('cancel',()=>{now=null;paint()});
@@ -196,7 +197,12 @@ setInterval(()=>{          // a phone that slept or changed its network: open th
   if(!link||document.hidden)return;
   const t=performance.now();if(source.readyState===2||(t-Math.max(heard,listen.opened)>REOPEN_S*1000))listen();
 },4000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&link&&performance.now()-heard>8000)listen();wake()});
+let hid=null;          // (when the page went out of sight, by both clocks: performance.now() can stand still while the phone sleeps)
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){hid=[Date.now(),performance.now()];return}
+  const slept=hid?Math.max(0,Date.now()-hid[0]-(performance.now()-hid[1])):0;at-=slept;heard-=slept;
+  if(link&&performance.now()-heard>8000)listen();wake();
+});
 /* ---- the bell: a notice on this phone when a drive starts and when it is over ---- */
 const letters=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
