@@ -4,7 +4,7 @@
    The one thing this page writes: when the bell is tapped, the address for notices that this phone's browser gives out (sw.js shows them). Only the laptop can read it.
    The private link carries <database>/<key> after its #. A browser never sends that part to the server of the page. */
 const $=id=>document.getElementById(id);
-const WEAK_S=5,GONE_S=20,OLD_S=15,REOPEN_S=45,FORGET_S=900;
+const WEAK_S=5,GONE_S=20,OLD_S=15,REOPEN_S=45,FORGET_S=900,PLACE_S=10;
 const LOOKS={dark:'https://tiles.openfreemap.org/styles/dark',light:'https://tiles.openfreemap.org/styles/liberty'};
 const keep={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 
@@ -138,7 +138,7 @@ function glide(t){
 function takeOff(){if(shown){marker.remove();shown=false}trail=[];drawTrail();$('follow').hidden=true;findWay();apart()}
 
 /* ---- the values ---- */
-let now=null,at=0,ended=false,source=null,heard=0,opening=true;          // (opening: the line was opened a moment ago, so what comes next is what lay there, old or new)
+let now=null,at=0,placed=-1e9,ended=false,source=null,heard=0,opening=true;          // (placed: when a place came last, a car can drive without one; opening: the line was opened a moment ago, so what comes next is what lay there, old or new)
 const clock=t=>{const d=new Date(t),days=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5),at=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   return days<1?at:days<7?d.toLocaleDateString('en-GB',{weekday:'short'})+' '+at:d.toLocaleDateString('en-GB',{day:'numeric',month:'short'})};
 const isOld=()=>ended||performance.now()-at>FORGET_S*1000;          // (over, or long without a signal: the last place stays, the way goes)
@@ -151,7 +151,7 @@ function take(data){
   const gap=t-at;now=data;ended=data.s==='off';
   const age=Date.now()-data.t;at=lay&&age>OLD_S*1000?t-age:t;          // (what lay there can be old; after that every message is new)
   if(isNumber(data.la)&&isNumber(data.lo)){
-    const p=[data.lo,data.la],old=isOld();
+    const p=[data.lo,data.la],old=isOld();placed=at;
     if(isNumber(data.h))marker.setRotation(data.h);
     const last=trail[trail.length-1];if(!old&&(!last||Math.hypot((p[0]-last[0])*Math.cos(p[1]*Math.PI/180),p[1]-last[1])>1e-4)){trail.push(p);drawTrail()}
     moveTo(p,gap);
@@ -160,11 +160,11 @@ function take(data){
   paint();
 }
 function paint(){
-  const box=$('status'),word=box.lastElementChild,age=(performance.now()-at)/1000;let state,text;
+  const box=$('status'),word=box.lastElementChild,age=(performance.now()-at)/1000,lost=at-placed>PLACE_S*1000;let state,text;          // (lost: it drives, but nobody knows where. What the map shows is an earlier place)
   if(!link){state='gone';text='This page needs its private link'}
   else if(!now){state='';text=heard?'Waiting for the car':'Connecting'}
   else if(ended){state='';text=isNumber(now.p)&&now.t-now.p>120000?'Last seen '+clock(now.p):'Not driving since '+clock(now.t)}          // (no position at the end of the drive: the map shows an earlier place)
-  else if(age<WEAK_S){state='live';text='Live'}
+  else if(age<WEAK_S){state='live';text=lost?'Live, no position':'Live'}
   else if(age<GONE_S){state='weak';text='Weak signal, '+Math.round(age)+' s'}
   else{state='gone';text='No signal since '+clock(Date.now()-age*1000)}
   const car=now&&typeof now.n==='string'?now.n.slice(0,16):'';          // (one page for more than one car)
@@ -176,7 +176,7 @@ function paint(){
   put('speed',values&&isNumber(now.v)?Math.round(now.v):'–');put('driven',values&&isNumber(now.k)?now.k<100?now.k.toFixed(1):Math.round(now.k):'–');
   put('time',minutes===null?'–':hours?Math.floor(minutes/60)+':'+String(minutes%60).padStart(2,'0'):minutes);$('time').querySelector('.unit').textContent=hours?'h:min':'min';
   for(const id of ['speed','time','driven'])$(id).classList.toggle('old',!!old);
-  marker.setOpacity(!values||old?'0.45':'1');
+  marker.setOpacity(!values||old||lost?'0.45':'1');
 }
 setInterval(paint,500);
 
